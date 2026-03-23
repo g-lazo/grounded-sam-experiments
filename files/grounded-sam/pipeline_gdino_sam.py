@@ -262,3 +262,134 @@ class AnnotationExporter:
         (pack_dir / "tasks_upload.json").write_text(json.dumps(tasks_upload, indent=2))
         print(f"Pack exportado en: {pack_dir}")
         print(f"  {len(results)} imagenes, {sum(len(r.detections) for r in results)} detecciones")
+
+
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+
+
+def run_pipeline(
+    image_paths: list[str],
+    prompt: str,
+    class_name: str,
+    output_dir: str = "./output",
+    box_threshold: float = 0.3,
+    text_threshold: float = 0.25,
+    gdino_model: str = "IDEA-Research/grounding-dino-tiny",
+    sam_model: str = "facebook/sam3",
+    device: str = "cuda",
+):
+    from PIL import Image as PILImage
+
+    output_base = Path(output_dir)
+    labels_dir = output_base / "labels"
+
+    print(f"Cargando Grounding DINO ({gdino_model})...")
+    dino = GroundingDINOBackend(model_name=gdino_model, device=device)
+
+    print(f"Cargando SAM3 ({sam_model})...")
+    sam = SAM3Backend(model_name=sam_model, device=device)
+
+    results = []
+    for i, path in enumerate(image_paths):
+        pil_image = PILImage.open(path).convert("RGB")
+
+        # 1. Grounding DINO: detect
+        dets = dino.detect(pil_image, prompt, box_threshold, text_threshold)
+
+        if not dets:
+            results.append(FrameResult(image_path=path))
+            if (i + 1) % 10 == 0:
+                print(f"  [{i + 1}/{len(image_paths)}] {Path(path).name}: 0 detecciones")
+            continue
+
+        # 2. SAM3: refine with masks
+        boxes = [d["bbox_xyxy"] for d in dets]
+        sam_results = sam.segment_boxes(pil_image, boxes)
+
+        # 3. Build detections with fixed class
+        frame = FrameResult(image_path=path)
+        for det, sam_res in zip(dets, sam_results):
+            frame.detections.append(Detection(
+                class_name=class_name,
+                confidence=det["score"],
+                bbox_xyxy=det["bbox_xyxy"],
+                refined_bbox=sam_res["refined_bbox"],
+                mask=sam_res["mask"],
+            ))
+        results.append(frame)
+
+        if (i + 1) % 10 == 0:
+            total_dets = sum(len(r.detections) for r in results)
+            print(f"  [{i + 1}/{len(image_paths)}] {total_dets} detecciones acumuladas")
+
+    print(f"\n=== Exportando ===")
+    exporter = AnnotationExporter()
+    exporter.to_yolo_format(results, str(labels_dir))
+    exporter.to_label_studio_pack(results, str(output_base))
+
+    total_dets = sum(len(r.detections) for r in results)
+    imgs_with_dets = sum(1 for r in results if r.detections)
+    print(f"\nResultados en: {output_base}")
+    print(f"  Imagenes procesadas: {len(results)}")
+    print(f"  Imagenes con detecciones: {imgs_with_dets}")
+    print(f"  Total detecciones: {total_dets}")
+    return results
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Pipeline Grounding DINO + SAM3")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--image_dir", help="Carpeta con imagenes")
+    group.add_argument("--video", help="Ruta al video")
+
+    parser.add_argument("--prompt", required=True, help="Prompt para Grounding DINO (ej: 'botella de plastico')")
+    parser.add_argument("--class_name", required=True, help="Clase a asignar (ej: coca-cola-original-taste)")
+    parser.add_argument("--output_dir", default="./output")
+    parser.add_argument("--box_threshold", type=float, default=0.3)
+    parser.add_argument("--text_threshold", type=float, default=0.25)
+    parser.add_argument("--frame_interval", type=float, default=0.5)
+    parser.add_argument("--gdino_model", default="IDEA-Research/grounding-dino-tiny")
+    parser.add_argument("--sam_model", default="facebook/sam3")
+    parser.add_argument("--device", default="cuda")
+    args = parser.parse_args()
+
+    # Resolve image paths
+    if args.video:
+        print("=== Extrayendo frames del video ===")
+        frames_dir = Path(args.output_dir) / "frames"
+        extractor = VideoFrameExtractor(str(frames_dir), frame_interval=args.frame_interval)
+        image_paths = extractor.extract(args.video)
+        if not image_paths:
+            print("No se extrajeron frames utiles del video")
+            return
+    else:
+        image_paths = sorted([
+            str(p) for p in Path(args.image_dir).iterdir()
+            if p.suffix.lower() in IMAGE_EXTENSIONS
+        ])
+        if not image_paths:
+            print(f"No se encontraron imagenes en {args.image_dir}")
+            return
+
+    print(f"\n=== Procesando {len(image_paths)} imagenes ===")
+    print(f"  Prompt: '{args.prompt}'")
+    print(f"  Clase: {args.class_name}")
+    print(f"  Thresholds: box={args.box_threshold}, text={args.text_threshold}")
+
+    run_pipeline(
+        image_paths=image_paths,
+        prompt=args.prompt,
+        class_name=args.class_name,
+        output_dir=args.output_dir,
+        box_threshold=args.box_threshold,
+        text_threshold=args.text_threshold,
+        gdino_model=args.gdino_model,
+        sam_model=args.sam_model,
+        device=args.device,
+    )
+
+
+if __name__ == "__main__":
+    main()
