@@ -8,7 +8,7 @@ WORKSPACE="/workspace"
 cd "$WORKSPACE"
 
 echo "[1/3] Instalando dependencias..."
-pip install -q transformers torch torchvision
+pip install -q transformers torch torchvision accelerate
 pip install -q opencv-python-headless Pillow numpy
 
 echo "[2/3] Verificando archivos..."

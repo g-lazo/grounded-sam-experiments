@@ -113,7 +113,7 @@ class GroundingDINOBackend:
         with torch.no_grad():
             outputs = self.model(**inputs)
 
-        target_sizes = torch.tensor([[pil_image.height, pil_image.width]])
+        target_sizes = torch.tensor([[pil_image.height, pil_image.width]]).to(self.device)
         results = self.processor.post_process_grounded_object_detection(
             outputs,
             input_ids=inputs.input_ids,
@@ -194,6 +194,8 @@ class AnnotationExporter:
 
         for result in results:
             image = cv2.imread(result.image_path)
+            if image is None:
+                raise ValueError(f"No se pudo leer la imagen: {result.image_path}")
             h, w = image.shape[:2]
             image_name = Path(result.image_path).stem
 
@@ -227,6 +229,8 @@ class AnnotationExporter:
                 shutil.copy2(str(src), str(dst))
 
             image = cv2.imread(result.image_path)
+            if image is None:
+                raise ValueError(f"No se pudo leer la imagen: {result.image_path}")
             h, w = image.shape[:2]
 
             annotations = []
