@@ -324,8 +324,9 @@ def run_pipeline(
     box_threshold: float = 0.3,
     text_threshold: float = 0.25,
     nms_threshold: float = 0.5,
-    min_box_ratio: float = 0.02,
-    max_box_ratio: float = 0.7,
+    min_box_ratio: float = 0.03,
+    max_box_ratio: float = 0.85,
+    top_k: int = 1,
     gdino_model: str = "IDEA-Research/grounding-dino-tiny",
     sam_model: str = "facebook/sam3",
     device: str = "cuda",
@@ -348,10 +349,11 @@ def run_pipeline(
         # 1. Grounding DINO: detect
         dets = dino.detect(pil_image, prompt, box_threshold, text_threshold)
 
-        # 2. Filter: NMS + size filter
+        # 2. Filter: NMS + size filter + top-k
         w, h = pil_image.size
         dets = nms(dets, iou_threshold=nms_threshold)
         dets = filter_by_size(dets, w, h, min_ratio=min_box_ratio, max_ratio=max_box_ratio)
+        dets = sorted(dets, key=lambda d: -d["score"])[:top_k]
 
         if not dets:
             results.append(FrameResult(image_path=path))
@@ -407,8 +409,9 @@ def main():
     parser.add_argument("--box_threshold", type=float, default=0.3)
     parser.add_argument("--text_threshold", type=float, default=0.25)
     parser.add_argument("--nms_threshold", type=float, default=0.5, help="IoU threshold para NMS")
-    parser.add_argument("--min_box_ratio", type=float, default=0.02, help="Min bbox area ratio vs imagen")
-    parser.add_argument("--max_box_ratio", type=float, default=0.7, help="Max bbox area ratio vs imagen")
+    parser.add_argument("--min_box_ratio", type=float, default=0.03, help="Min bbox area ratio vs imagen")
+    parser.add_argument("--max_box_ratio", type=float, default=0.85, help="Max bbox area ratio vs imagen")
+    parser.add_argument("--top_k", type=int, default=1, help="Max detecciones por imagen (default: 1)")
     parser.add_argument("--frame_interval", type=float, default=0.5)
     parser.add_argument("--gdino_model", default="IDEA-Research/grounding-dino-tiny")
     parser.add_argument("--sam_model", default="facebook/sam3")
@@ -448,6 +451,7 @@ def main():
         nms_threshold=args.nms_threshold,
         min_box_ratio=args.min_box_ratio,
         max_box_ratio=args.max_box_ratio,
+        top_k=args.top_k,
         gdino_model=args.gdino_model,
         sam_model=args.sam_model,
         device=args.device,
