@@ -327,6 +327,8 @@ def run_pipeline(
     min_box_ratio: float = 0.03,
     max_box_ratio: float = 0.85,
     top_k: int = 1,
+    crop_side: str = "none",
+    crop_pct: float = 0.5,
     gdino_model: str = "IDEA-Research/grounding-dino-tiny",
     sam_model: str = "facebook/sam3",
     device: str = "cuda",
@@ -345,12 +347,40 @@ def run_pipeline(
     results = []
     for i, path in enumerate(image_paths):
         pil_image = PILImage.open(path).convert("RGB")
+        orig_w, orig_h = pil_image.size
 
-        # 1. Grounding DINO: detect
-        dets = dino.detect(pil_image, prompt, box_threshold, text_threshold)
+        # 0. Crop sides if requested (keep specified sides, cut the rest)
+        # crop_side="left,top" with crop_pct=0.5 keeps left 50% and top 50%
+        x1, y1, x2, y2 = 0, 0, orig_w, orig_h
+        if crop_side != "none":
+            sides = [s.strip() for s in crop_side.split(",")]
+            if "left" in sides:
+                x2 = int(orig_w * crop_pct)
+            if "right" in sides:
+                x1 = int(orig_w * (1 - crop_pct))
+            if "top" in sides:
+                y2 = int(orig_h * crop_pct)
+            if "bottom" in sides:
+                y1 = int(orig_h * (1 - crop_pct))
+            cropped = pil_image.crop((x1, y1, x2, y2))
+        else:
+            cropped = pil_image
+
+        # 1. Grounding DINO: detect on cropped image
+        dets = dino.detect(cropped, prompt, box_threshold, text_threshold)
+
+        # Remap bboxes back to original image coords
+        if crop_side != "none":
+            for d in dets:
+                d["bbox_xyxy"] = [
+                    d["bbox_xyxy"][0] + x1,
+                    d["bbox_xyxy"][1] + y1,
+                    d["bbox_xyxy"][2] + x1,
+                    d["bbox_xyxy"][3] + y1,
+                ]
 
         # 2. Filter: NMS + size filter + top-k
-        w, h = pil_image.size
+        w, h = orig_w, orig_h
         dets = nms(dets, iou_threshold=nms_threshold)
         dets = filter_by_size(dets, w, h, min_ratio=min_box_ratio, max_ratio=max_box_ratio)
         dets = sorted(dets, key=lambda d: -d["score"])[:top_k]
@@ -412,6 +442,8 @@ def main():
     parser.add_argument("--min_box_ratio", type=float, default=0.03, help="Min bbox area ratio vs imagen")
     parser.add_argument("--max_box_ratio", type=float, default=0.85, help="Max bbox area ratio vs imagen")
     parser.add_argument("--top_k", type=int, default=1, help="Max detecciones por imagen (default: 1)")
+    parser.add_argument("--crop_side", default="none", help="Lados a mantener: left,right,top,bottom (ej: 'left' o 'left,top')")
+    parser.add_argument("--crop_pct", type=float, default=0.5, help="Porcentaje a mantener por lado (default: 0.5)")
     parser.add_argument("--frame_interval", type=float, default=0.5)
     parser.add_argument("--gdino_model", default="IDEA-Research/grounding-dino-tiny")
     parser.add_argument("--sam_model", default="facebook/sam3")
@@ -452,6 +484,8 @@ def main():
         min_box_ratio=args.min_box_ratio,
         max_box_ratio=args.max_box_ratio,
         top_k=args.top_k,
+        crop_side=args.crop_side,
+        crop_pct=args.crop_pct,
         gdino_model=args.gdino_model,
         sam_model=args.sam_model,
         device=args.device,
