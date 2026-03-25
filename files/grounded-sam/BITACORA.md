@@ -70,30 +70,40 @@ Automatizar el etiquetado de productos (coca-cola, monster, sabritas, etc.) para
 
 ---
 
-## Camino 2: YOLO (SKU-110k) + SAM3 (EN PROGRESO)
+## Camino 2: YOLO (SKU-110k) + SAM3 (DESCARTADO)
 
-**Idea:** Entrenar YOLO en el dataset SKU-110k (110k+ categorías de productos en anaquel) para que aprenda formas genéricas de producto. No detecta por texto sino por geometría visual. Cuando llegan productos nuevos, no necesita reentrenamiento.
+**Idea:** Entrenar YOLO en el dataset SKU-110k (110k+ categorías de productos en anaquel) para que aprenda formas genéricas de producto. No detecta por texto sino por geometría visual.
 
 **Dataset:** SKU-110k — 11,743 imágenes de anaqueles densamente empacados, una clase: "object"
 
-**Pipeline:**
-1. YOLO (entrenado en SKU-110k) detecta "producto" por forma → genera bboxes
-2. SAM3 toma los bboxes → genera máscaras → refina bboxes
-3. Se asigna la clase fija del argumento CLI
-4. Export a Label Studio JSON + YOLO labels
+### Resultados del entrenamiento
 
-### Estado actual (2026-03-25)
+- Modelo: YOLO11n, 100 epochs, batch 32, RTX 4090
+- **mAP50: 0.907, Precision: 0.906, Recall: 0.841** en el dataset de validación de SKU-110k
+- El modelo aprendió muy bien a detectar productos en anaqueles
 
-- Entrenamiento YOLO11n en SKU-110k en curso en RunPod (RTX 4090, 100 epochs, batch 16)
-- Scripts de entrenamiento y pipeline actualizados disponibles en RunPod
-- Pendiente: evaluar resultados del modelo entrenado con las fotos de coca
+### Resultado con fotos de producto en mano
 
-### Ventaja sobre Grounding DINO
+- **0 detecciones en 436 imágenes**, incluso con confidence threshold de 0.05
+- El modelo no generaliza de "productos en anaquel" a "producto en mano"
+- SKU-110k son fotos frontales de estantes densamente empacados, nuestras fotos son producto individual en mano con ángulos variados frente a refrigeradores
 
-- Detecta por forma, no por texto → no confunde branding con producto
-- Una vez entrenado, funciona para cualquier producto nuevo sin reentrenamiento
-- Threshold de confianza más limpio (un solo valor vs box+text threshold)
-- Más rápido en inferencia que DINO
+### Por qué falló
+
+SKU-110k y nuestro dominio son visualmente incompatibles:
+- SKU-110k: productos pequeños, alineados en filas, fondo uniforme de estante
+- Nuestras fotos: un solo producto grande en mano, fondo complejo (refrigerador, exterior)
+- El modelo aprendió a detectar "rectángulos pequeños alineados en estante", no "objeto en mano"
+
+---
+
+## Conclusión y siguiente paso
+
+Ningún detector automático probado funciona para el dominio de "producto en mano con ángulos variados frente a refrigeradores":
+- Grounding DINO: confunde branding del refri con el producto (~30% correcto)
+- YOLO SKU-110k: no detecta nada (0% detección)
+
+**Decisión:** Continuar con el **anotador Gradio + SAM3** (branch `gradio-annotator`). El usuario hace click en el producto, SAM3 segmenta con precisión, y se exporta a Label Studio. Es semi-manual pero funciona para cualquier producto y ángulo.
 
 ---
 
@@ -113,5 +123,6 @@ Automatizar el etiquetado de productos (coca-cola, monster, sabritas, etc.) para
 2. **Los thresholds de DINO son muy sensibles** — bajarlos da mucho ruido, subirlos pierde detecciones
 3. **NMS + top-k + filtro de tamaño ayudan pero no resuelven el problema de fondo**
 4. **Crop por lado ayuda cuando hay un fondo problemático fijo**, pero no escala a múltiples ángulos
-5. **Para detección genérica de productos, entrenar un detector de formas (YOLO en SKU-110k) es mejor que zero-shot por texto**
+5. **YOLO entrenado en SKU-110k no generaliza a producto en mano** — dominios visualmente incompatibles
 6. **El modelo base de DINO es significativamente mejor que tiny**, pero sigue sin ser suficiente para este dominio
+7. **Para fotos de producto en mano, la anotación semi-manual (click + SAM3) es más práctica que buscar detección automática**
