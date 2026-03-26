@@ -1,13 +1,12 @@
 # Datos y modelos
-files/output/
-files/fotos/
-files/pics.zip
-files/pics/
-files/workspace.zip
-files/best.pt
-files/grounded-sam/best.pt
-files/*.mp4
-files/*.pth
+output/
+fotos/
+pics.zip
+pics/
+workspace.zip
+*.pt
+*.mp4
+*.pth
 
 # Mac
 .DS_Store
